@@ -11,7 +11,7 @@ class Cart:
             raise ValueError("quantity must be at least 1")
         self.items.append((name, price, quantity))
 
-    def subtotal(self) -> float:
+    def subtotal(self) -> float
         return round(sum(price * quantity for _, price, quantity in self.items), 2)
 
     def total(self, discount_percent: float = 0) -> float:
