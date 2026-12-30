@@ -66,6 +66,15 @@ class TriageAgent:
                 files[path] = text
         return files
 
+    def failed_runs(self, limit: int = 20) -> list[PipelineRun]:
+        """Failed runs a developer may want triaged.
+
+        Runs on the agent's own fix branches are left out: they are the reruns that
+        test a fix, and "Check the rerun" already reports on them.
+        """
+        prefix = self.settings.fix_branch_prefix
+        return [run for run in self.client.list_failed_runs(limit) if not run.branch.startswith(prefix)]
+
     def handle_failure(self, run_id: int, progress=lambda message: None) -> int:
         """Triage one failed run. Returns the incident number."""
         started = time.monotonic()

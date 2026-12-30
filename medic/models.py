@@ -71,6 +71,7 @@ class Edit:
     file: str
     old: str = ""
     new: str = ""
+    line: int = 0  # line number of `old`, when known (0 = find it by its text)
 
 
 @dataclass

@@ -101,6 +101,7 @@ python run.py evaluate           measure the classifier on labelled failures
 - The agent may only change files listed in `ALLOWED_FIX_PATHS` in `.env`. Workflow files,
   `.env` files and key files are always blocked.
 - It only makes single-line changes to files it has read. Anything bigger becomes manual steps.
+- A change that would leave a Python or JSON file with a syntax error is never proposed.
 - Infrastructure failures are rerun, never "fixed" by editing code.
 - A change to a test file is marked high risk, because it can hide a real bug.
 - Tokens and passwords are removed from logs before the LLM sees them.

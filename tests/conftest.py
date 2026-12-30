@@ -67,6 +67,17 @@ FAILED demo_app/tests/test_pricing.py::test_apply_discount - assert 110.0 == 90.
 ##[error]Process completed with exit code 1.
 """)
 
+BUILD_LOG = as_log("""
+##[group]Run python -m compileall -q demo_app/shop
+##[endgroup]
+*** Error compiling 'demo_app/shop/cart.py'...
+  File "demo_app/shop/cart.py", line 14
+    def subtotal(self) -> float
+                               ^
+SyntaxError: expected ':'
+##[error]Process completed with exit code 1.
+""")
+
 INFRA_LOG = as_log("""
 ##[group]Run python demo_app/ci/check_service.py
 ##[endgroup]
@@ -99,9 +110,12 @@ class FakeLLM:
 
     def ask_json(self, prompt, schema=None):
         self.prompts.append(prompt)
-        if isinstance(self.answer, Exception):
-            raise self.answer
-        return dict(self.answer)
+        answer = self.answer
+        if isinstance(answer, list):  # one answer per question, in order
+            answer = answer.pop(0) if len(answer) > 1 else answer[0]
+        if isinstance(answer, Exception):
+            raise answer
+        return dict(answer)
 
 
 class FakeGitHub:

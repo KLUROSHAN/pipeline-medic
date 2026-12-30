@@ -52,7 +52,7 @@ def main(argv: list[str] | None = None) -> int:
 
     agent = TriageAgent(settings)
     if args.command == "failures":
-        for run in agent.client.list_failed_runs():
+        for run in agent.failed_runs():
             print(f"{run.run_id}  {run.branch:<32}  {run.workflow}  {run.updated_at}")
     elif args.command == "triage":
         incident = agent.handle_failure(args.number, progress=lambda m: print(f"... {m}"))

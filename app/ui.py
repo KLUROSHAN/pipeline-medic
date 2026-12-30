@@ -70,7 +70,7 @@ tab_runs, tab_incident, tab_report, tab_knowledge = st.tabs(
 with tab_runs:
     if "failed_runs" not in st.session_state:
         try:
-            st.session_state.failed_runs = agent.client.list_failed_runs()
+            st.session_state.failed_runs = agent.failed_runs()
         except Exception as error:
             st.error(f"Could not read the runs from GitHub: {error}")
             st.session_state.failed_runs = []
@@ -82,9 +82,12 @@ with tab_runs:
         left, middle, right = st.columns([5, 3, 2])
         left.markdown(f"**{run.title or run.workflow}**  \n`{run.branch}` · [run {run.run_id}]({run.url})")
         middle.write(run.updated_at.replace("T", " ").replace("Z", " UTC"))
+        again = bool(incident) and incident["status"] in ("needs_manual_fix", "rejected", "fix_failed")
         if incident:
             right.write(f"Incident {incident['id']}: {STATUS_WORDS.get(incident['status'], incident['status'])}")
-        elif right.button("Triage", key=f"triage-{run.run_id}", disabled=not llm_ready):
+        if (not incident or again) and right.button(
+            "Triage again" if again else "Triage", key=f"triage-{run.run_id}", disabled=not llm_ready
+        ):
             with st.status("Triaging the failure ...", expanded=True) as box:
                 try:
                     number = agent.handle_failure(run.run_id, progress=box.write)
@@ -134,8 +137,12 @@ with tab_incident:
         st.subheader("Cause")
         st.write(diagnosis.root_cause)
         if diagnosis.evidence_line:
-            st.write("Proof from the log:")
+            in_log = bool(diagnosis.confidence_parts.get("evidence"))
+            st.write("Proof from the log:" if in_log else "Line the model pointed to:")
             st.code(diagnosis.evidence_line, language=None)
+            if not in_log:
+                st.caption("This exact line is not in the log, so it lowered the confidence. "
+                           "See the evidence at the bottom of the page for the real log lines.")
         with st.expander("Why this confidence"):
             parts = diagnosis.confidence_parts
             st.write(

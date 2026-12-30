@@ -3,6 +3,7 @@ from __future__ import annotations
 
 import difflib
 import fnmatch
+import json
 import re
 
 from .models import Diagnosis, Edit, Evidence, FailureCategory, FixPlan, PipelineRun
@@ -30,6 +31,8 @@ def apply_edit(content: str, edit: Edit) -> str:
     """Apply one single-line edit to a file's text. Raises EditError if it does not fit."""
     newline = "\r\n" if "\r\n" in content else "\n"
     lines = content.split(newline)
+    if "\n" in edit.new.strip("\r\n") or "\r" in edit.new.strip("\r\n"):
+        raise EditError("the new text is more than one line")
     if edit.op == "add_line":
         new = edit.new.strip("\r\n")
         if not new.strip():
@@ -46,7 +49,7 @@ def apply_edit(content: str, edit: Edit) -> str:
         positions = [i for i, line in enumerate(lines) if line.strip() == old]
         if not positions:
             raise EditError("the old line is not in the file")
-        index = positions[0]
+        index = edit.line - 1 if edit.line - 1 in positions else positions[0]
         if edit.op == "delete_line":
             del lines[index]
         else:
@@ -57,6 +60,18 @@ def apply_edit(content: str, edit: Edit) -> str:
             lines[index] = indent + new
         return newline.join(lines)
     raise EditError(f"unknown edit type {edit.op!r}")
+
+
+def syntax_problem(path: str, content: str) -> str:
+    """Why this file would not even load, or "" if it is fine (Python and JSON only)."""
+    try:
+        if path.endswith(".py"):
+            compile(content, path, "exec", dont_inherit=True)
+        elif path.endswith(".json"):
+            json.loads(content)
+    except (SyntaxError, ValueError) as error:
+        return f"{type(error).__name__}: {getattr(error, 'msg', error)}"
+    return ""
 
 
 def make_diff(path: str, before: str, after: str) -> str:
@@ -92,6 +107,11 @@ class RemediationManager:
                 updated[edit.file] = apply_edit(updated.get(edit.file, files[edit.file]), edit)
             except EditError as error:
                 problems.append(f"{edit.file}: {error}")
+        for path, content in updated.items():
+            # Never propose a change that leaves a file that cannot even be loaded.
+            problem = syntax_problem(path, content)
+            if problem:
+                problems.append(f"{path}: the change would leave a syntax error ({problem})")
         return updated, problems
 
     def _repair_tool(self, evidence: Evidence, files: dict[str, str]) -> list[Edit]:
@@ -179,12 +199,14 @@ class RemediationManager:
     # ---- applying --------------------------------------------------------
     def describe(self, run: PipelineRun, diagnosis: Diagnosis, plan: FixPlan) -> str:
         """Pull request text: what failed, why, and what this change does."""
+        in_log = bool(diagnosis.confidence_parts.get("evidence"))
+        proof_label = "Proof from the log" if in_log else "Line the model pointed to"
         lines = [
             f"Pipeline Medic proposes a fix for [run {run.run_id}]({run.url}) on `{run.branch}`.",
             "",
             f"- **Failure type:** {diagnosis.category.value}",
             f"- **Cause:** {diagnosis.root_cause}",
-            f"- **Proof from the log:** `{diagnosis.evidence_line or 'not quoted'}`",
+            f"- **{proof_label}:** `{diagnosis.evidence_line or 'not quoted'}`",
             f"- **Confidence:** {diagnosis.confidence:.0f}%",
             f"- **Fix:** {plan.summary}",
             f"- **Risk:** {plan.risk_level}",

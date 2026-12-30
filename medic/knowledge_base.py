@@ -49,8 +49,8 @@ class KnowledgeBase:
             return self._embed(texts)
         except Exception as error:
             raise RuntimeError(
-                "The search model could not be loaded. The first use downloads it (about "
-                "80 MB), so check the internet connection and run install.py again. "
+                "The search model could not be loaded. Run install.py again. The first "
+                "run downloads the model (about 80 MB), so the internet must be on. "
                 f"Details: {str(error)[:200]}"
             ) from error
 

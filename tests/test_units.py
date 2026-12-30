@@ -270,3 +270,10 @@ def test_untidy_model_answers_are_still_read(knowledge_base):
     assert diagnosis.confidence_parts["llm"] == 0.8 and diagnosis.llm_category == "dependency"
     assert RootCauseAnalyzer._read_confidence(0.9) == 0.9
     assert RootCauseAnalyzer._read_confidence("unsure") == 0.5
+
+
+def test_installed_tokenizers_version_works_with_the_search_model():
+    # chromadb's built-in embedding model needs these two functions.
+    # tokenizers 1.0 removed them, so requirements.txt keeps tokenizers below 1.
+    from tokenizers import Tokenizer
+    assert hasattr(Tokenizer, "enable_truncation") and hasattr(Tokenizer, "enable_padding")

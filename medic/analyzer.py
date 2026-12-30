@@ -1,9 +1,14 @@
 """RootCauseAnalyzer: finds the cause with the LLM and similar past failures (RAG)."""
 from __future__ import annotations
 
+import difflib
 import re
 
 from .models import Diagnosis, Edit, Evidence, FailureCategory
+
+TEST_FILE = re.compile(r"(^|/)(tests?/|test_[\w-]+\.py$|[\w-]+_test\.py$)")
+MISSING_MODULE = re.compile(r"No module named ['\"]")
+LINE_PREFIX = re.compile(r"^\s*\d+\s*[:|]\s?")
 
 # How much each signal counts in the confidence score. These are starting values;
 # tools/evaluate.py measures the calibration error so they can be tuned with data.
@@ -113,6 +118,12 @@ class RootCauseAnalyzer:
         evidence_line = str(answer.get("evidence_line") or "").strip()
         llm_category = FailureCategory.parse(answer.get("category"))
         llm_confidence = self._read_confidence(answer.get("confidence"))
+        root_cause = str(answer.get("root_cause") or "").strip()
+        fix_summary = str(answer.get("fix_summary") or "").strip()
+        focused = self.propose_edit(evidence, category, root_cause, fix_summary, steps)
+        if focused is not None:
+            edits = [focused]
+
         agreement = 1.0 if llm_category == category else 0.3
         parts = {
             "llm": round(llm_confidence, 2),
@@ -122,16 +133,108 @@ class RootCauseAnalyzer:
         }
         return Diagnosis(
             category=category,
-            root_cause=str(answer.get("root_cause") or "").strip() or "The model gave no cause.",
+            root_cause=root_cause or "The model gave no cause.",
             confidence=self.calc_confidence(parts),
             evidence_line=evidence_line,
-            fix_summary=str(answer.get("fix_summary") or "").strip(),
+            fix_summary=fix_summary,
             manual_steps=steps[:4],
             proposed_edits=edits[:5],
             similar_fixes=similar,
             confidence_parts=parts,
             llm_category=llm_category.value if llm_category else "",
         )
+
+    # ---- the one-line change ------------------------------------------------
+    def propose_edit(self, evidence: Evidence, category: FailureCategory, root_cause: str,
+                     fix_summary: str, steps: list[str]) -> Edit | None:
+        """Ask the model one narrow question: which line changes, and to what?
+
+        A small model answers this far more reliably than "write a patch": it only
+        has to point at a numbered line and write the corrected line. The answer is
+        then checked against the real file before it is used.
+        """
+        if category == FailureCategory.INFRASTRUCTURE or not evidence.config_files:
+            return None
+        if category == FailureCategory.DEPENDENCY and MISSING_MODULE.search(evidence.text()):
+            return None  # the repair tool handles a missing package without the model
+        files = {p: c for p, c in evidence.config_files.items() if not TEST_FILE.search(p)}
+        files = files or dict(evidence.config_files)
+
+        parts = [
+            "A CI/CD pipeline failed.",
+            f"Cause: {root_cause}",
+            f"Planned fix: {fix_summary}",
+        ]
+        parts += [f"- {step}" for step in steps]
+        parts += ["", "Key error lines:", evidence.signature(), "",
+                  "These are the files, with line numbers:"]
+        for path, content in files.items():
+            numbered = [f"{n}: {line}" for n, line in enumerate(content.splitlines(), 1)]
+            parts += [f"--- {path} ---", "\n".join(numbered[: self.max_file_lines]), "--- end ---"]
+        parts += [
+            "",
+            "Choose the ONE existing line that must change to fix the failure, and write the",
+            "full corrected line. Change as little as possible. If one changed line cannot",
+            'fix it, answer with "line_number": 0.',
+            'Reply in JSON: {"file": path, "line_number": number, "new_line": "corrected line"}',
+        ]
+        schema = {
+            "type": "object",
+            "properties": {
+                "file": {"type": "string", "enum": list(files)},
+                "line_number": {"type": "integer"},
+                "new_line": {"type": "string"},
+            },
+            "required": ["file", "line_number", "new_line"],
+        }
+        try:
+            answer = self.llm.ask_json("\n".join(parts), schema)
+            number = int(answer.get("line_number") or 0)
+        except Exception:
+            return None  # the diagnosis is still useful without an automatic fix
+        if number < 1:
+            return None
+        # The model sometimes returns the corrected line together with its neighbours.
+        # Each line is checked on its own; lines that are already in the file are not
+        # changes, and the remaining line that best matches a real line is the fix.
+        existing = {line.strip() for content in files.values() for line in content.splitlines()}
+        candidates = []
+        for piece in str(answer.get("new_line") or "").splitlines():
+            piece = LINE_PREFIX.sub("", piece).strip()
+            if piece and piece not in existing:
+                found = self._locate(files, str(answer.get("file") or ""), number, piece)
+                if found is not None:
+                    likeness = difflib.SequenceMatcher(None, found.old, found.new).ratio()
+                    candidates.append((likeness, found))
+        return max(candidates, key=lambda item: item[0])[1] if candidates else None
+
+    @staticmethod
+    def _locate(files: dict[str, str], path: str, number: int, new_line: str) -> Edit | None:
+        """Check the model's answer against the real files and build the edit.
+
+        A corrected line looks a lot like the line it replaces. If the line the model
+        pointed at does not, the model probably miscounted, so the closest line is used
+        instead. If nothing is close, there is no safe one-line fix.
+        """
+        def likeness(line: str) -> float:
+            return difflib.SequenceMatcher(None, line.strip(), new_line).ratio()
+
+        lines = files.get(path, "").splitlines()
+        if 1 <= number <= len(lines):
+            pointed = lines[number - 1]
+            if pointed.strip() == new_line:
+                return None  # the model changed nothing
+            if pointed.strip() and likeness(pointed) >= 0.6:
+                return Edit("replace_line", path, old=pointed.strip(), new=new_line, line=number)
+
+        best = (0.0, "", 0, "")
+        for other_path, content in files.items():
+            for index, line in enumerate(content.splitlines(), 1):
+                if line.strip() and line.strip() != new_line and likeness(line) > best[0]:
+                    best = (likeness(line), other_path, index, line.strip())
+        if best[0] >= 0.75:
+            return Edit("replace_line", best[1], old=best[3], new=new_line, line=best[2])
+        return None
 
     @staticmethod
     def _read_confidence(value) -> float:
