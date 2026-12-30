@@ -1,0 +1,6 @@
+{
+  "app_name": "shop",
+  "environment": "staging",
+  "port": 8080,
+  "replicas": 2
+}

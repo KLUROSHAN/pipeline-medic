@@ -1,0 +1,30 @@
+# The pipeline of the demo app. The agent watches this one.
+name: Demo CI
+
+on:
+  push:
+    branches: [main, "demo/**", "medic/**"]
+  workflow_dispatch:
+
+permissions:
+  contents: read
+
+jobs:
+  pipeline:
+    runs-on: ubuntu-latest
+    timeout-minutes: 10
+    steps:
+      - uses: actions/checkout@v5
+      - uses: actions/setup-python@v6
+        with:
+          python-version: "3.11"
+      - name: Check infrastructure
+        run: python demo_app/ci/check_service.py
+      - name: Install dependencies
+        run: pip install -r demo_app/requirements.txt
+      - name: Build
+        run: python -m compileall -q demo_app/shop
+      - name: Test
+        run: python -m pytest demo_app/tests -q
+      - name: Deploy (dry run)
+        run: python demo_app/deploy/deploy.py --dry-run
