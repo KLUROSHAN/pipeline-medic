@@ -12,7 +12,8 @@ class Cart:
         self.items.append((name, price, quantity))
 
     def subtotal(self) -> float
-        return round(sum(price * quantity for _, price, quantity in self.items), 2)
+        def subtotal(self) -> float:
+    return round(sum(price * quantity for _, price, quantity in self.items), 2)
 
     def total(self, discount_percent: float = 0) -> float:
         return add_tax(apply_discount(self.subtotal(), discount_percent))
